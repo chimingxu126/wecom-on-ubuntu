@@ -1,0 +1,143 @@
+# 企业微信 Linux 修复：Flatpak Bottles + Soda 11（Wine 11 / CEF 栈溢出）
+
+> 非官方、非腾讯/CodeWeavers 项目。本仓库**不包含也不分发**企业微信安装包、`libcef.dll`、任何字体文件、崩溃转储或日志；仅提供脚本与踩坑记录，供个人在 Linux 上做本地兼容性修复。企业微信、Windows 字体等请自行从官方渠道获取并遵守其许可。
+
+已在以下组合实测通过（`WXWorkWeb` 首次渲染不再栈溢出，主窗口/各子进程稳定运行）：
+
+| 项目 | 已验证版本 |
+| --- | --- |
+| 系统 | Ubuntu 26.04 x86_64，X11/Wayland 桌面 |
+| Bottles | Flatpak `com.usebottles.bottles` 67.12 |
+| Runner | `soda-11.0-10`（Wine 11） |
+| 企业微信 | `5.0.16.6016`（Windows x64 安装包） |
+| 瓶子 | win64，`application`，`Windows: win10` |
+
+其他企业微信版本或 Wine runner 可能适用，但需要重新核对 `libcef.dll` 补丁匹配与字体注册行为。
+
+## 现象
+
+1. 启动后约 20–30 秒（WebContents 创建、首个页面渲染文字时），`WXWorkWeb` 崩溃退出，Bugly 在瓶子里每 7–9 秒生成一个约 230 MB 的 `.dmp`，快速涨满磁盘（详见 [docs/root-cause.md](docs/root-cause.md)）。
+2. 崩溃异常码始终为 `0xc00000fd`（`STATUS_STACK_OVERFLOW`）；命中指令会随环境变化（`libcef.dll+0x3d14d` / `ntdll.dll+0x37610` / `ucrtbase.dll+0x8a0cb`），但都是同一个 8 MB 栈被递归耗尽。
+3. 另外还有一个 CEF 107 在 Wine 下的 `VirtualProtect` 断言崩溃（`INT3`），会导致页面白屏/循环崩溃，需要单独打 `libcef.dll` 的 6 字节 NOP 补丁。
+
+## 根因摘要
+
+有两个独立问题叠加：
+
+1. **CEF 断言**：CEF 107 要求 `VirtualProtect` 返回旧保护属性为 `PAGE_READWRITE(4)`，Wine 对映像映射返回 `PAGE_WRITECOPY(2)`，触发断言。把对应条件跳转（6 字节）替换为 NOP，保留失败分支即可。
+2. **DWrite 回退死循环（栈溢出主因）**：
+   - Wine 11 的 DirectWrite 系统字体集合**只读** `HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts`（`system.reg`）的条目；其中 `Tahoma (TrueType)` 使用**相对文件名** `tahoma.ttf`，DWrite 会在**瓶子的** `drive_c/windows/Fonts/` 里找它。
+   - Bottles 新瓶子默认只装了 Arial / Times / Courier，瓶子 Fonts 目录里没有 `tahoma.ttf` / `tahomabd.ttf`；于是 DWrite 的字体集合里根本没有 Tahoma 族。
+   - 页面渲染到某个字符时，Chromium 回退先带 `base=Tahoma`、再带 `base=sans` 调 `IDWriteFontFallback::MapCharacters`；Wine 的回退表又把字符映射回 `Tahoma`，但创建 Tahoma 字体失败返回空字体。Chromium 反复重试，每一层递归吃掉 `0x530` 字节栈，6302 层后耗尽 `WXWorkWeb.exe` 的 8 MB 栈保留，触发 `STATUS_STACK_OVERFLOW`。
+   - 我们在 `WINEDEBUG=+dwrite,+seh` 日志里直接看到了 6302 次完全相同的 `MapCharacters(Tahoma) -> MapCharacters(sans)` 循环。
+
+## 修复步骤
+
+### 0. 前置：安装 Flatpak Bottles 与 Soda 11 runner
+
+```bash
+flatpak install -y --user flathub com.usebottles.bottles
+```
+
+首次使用 Bottles 时，需要在 Bottles 界面里确认已安装 `soda-11.0-10` runner（或通过你已有的 Bottles 组件管理方式安装）。确认目录存在：
+
+```bash
+ls ~/.var/app/com.usebottles.bottles/data/bottles/runners/
+```
+
+### 1. 创建瓶子并安装企业微信
+
+从腾讯官方站点下载 Windows 版企业微信安装包（已验证 `WeCom_5.0.16.6016.exe`，请勿使用第三方来源）。
+
+创建 win64 应用瓶子（也可在 Bottles GUI 中新建，名字设为 `企业微信` 以匹配默认脚本路径）：
+
+```bash
+flatpak run --command=bottles-cli com.usebottles.bottles new \
+  --bottle-name "企业微信" --environment application --arch win64 \
+  --runner soda-11.0-10
+```
+
+然后在 Bottles GUI 中进入该瓶子，用 **Run Executable…** 选择下载好的 `WeCom_5.0.16.6016.exe` 完成安装。安装完成后先**完全关闭 Bottles 窗口**再执行后面的脚本。
+
+### 2. 补齐依赖
+
+```bash
+sudo apt install -y python3-fonttools fonts-dejavu-core fonts-noto-cjk
+# 可选：符号字体（如果源里有）
+sudo apt install -y fonts-noto-core || true
+```
+
+> 如果 DejaVu 不在 `/usr/share/fonts/truetype/dejavu/`，请改传 `--tahoma-source`；如你合法拥有 Windows 字体，推荐直接复制你本机 Windows 的 `tahoma.ttf` / `tahomabd.ttf`：
+> `python3 scripts/fix_tahoma_font.py --tahoma-source /path/to/tahoma.ttf --tahoma-bold-source /path/to/tahomabd.ttf`
+
+### 3. 应用修复（可在克隆仓库目录运行）
+
+```bash
+git clone https://github.com/chimingxu126/wecom-bottles-soda-fix.git
+cd wecom-bottles-soda-fix
+
+# 一键跑完 4 步（字体替换、libcef 补丁、字体注册、启动参数）
+BOTTLE_DIR="$HOME/.var/app/com.usebottles.bottles/data/bottles/bottles/企业微信" \
+  scripts/apply_all.sh
+```
+
+或分步执行：
+
+```bash
+export BOTTLE_DIR="$HOME/.var/app/com.usebottles.bottles/data/bottles/bottles/企业微信"
+
+# 3.1 用本地生成的 Tahoma 族替换缺失字体（默认用 DejaVu Sans 改名生成）
+python3 scripts/fix_tahoma_font.py --bottle-dir "$BOTTLE_DIR"
+
+# 3.2 给 libcef.dll 打补丁（必须恰好匹配一次，否则拒绝修改）
+scripts/patch_wecom_cef.sh
+
+# 3.3 复制系统 Noto CJK 字体进瓶子并写入 Wine DWrite 字体注册表
+python3 scripts/register_fonts.py --bottle-dir "$BOTTLE_DIR"
+
+# 3.4 给 WXWork.exe 设置启动参数
+#     --disable-gpu --disable-gpu-sandbox --no-sandbox
+python3 scripts/configure_launch_args.py --bottle-dir "$BOTTLE_DIR"
+```
+
+说明：
+
+- `fix_tahoma_font.py` 会同时备份并替换：
+  - 瓶子的 `drive_c/windows/Fonts/tahoma.ttf` / `tahomabd.ttf`（**DWrite 实际读取的位置，关键**）；
+  - runner 的 `share/wine/fonts/tahoma*.ttf`（可选，加 `--no-runner` 跳过）。
+- 想显示更完整的中文字体（微软雅黑/宋体/Segoe UI）：把你**合法拥有**的 Windows 字体文件复制到瓶子的 `drive_c/windows/Fonts/`（例如 `msyh.ttc`、`msyhbd.ttc`、`simsun.ttc`、`segoeui*.ttf`），然后重新运行 `register_fonts.py` 注册即可。仓库不提供这些字体文件。
+- 如果 `patch_wecom_cef.sh` 报 “unexpected match count”，说明你的企业微信版本 `libcef.dll` 与已验证版本结构不同，**不要暴力改字节**，请停止并提交 issue 附版本号。
+
+### 4. 启动验证
+
+重新打开 Bottles → 进入 `企业微信` 瓶子 → 点击 `WXWork` 启动。
+
+- 验证：约 20–30 秒后应出现登录窗口；`ps` 中可以看到 `WXWork.exe`、`WXWorkWeb.exe` 的 `MainThread`/`CrRendererMain`/`CrGpuMain` 等进程持续存活；`Bugly/reports/` 没有新增 `.dmp`。
+- 资源参考：稳定后整个 Bottles scope 约 **2.5–3.0 GB 内存**（含 Wine、CEF、WeMail、Flutter 插件等），空闲时约半个 CPU 核；瓶子本身约 4.7 GB。
+- 若崩溃循环：先运行 `python3 scripts/clean_crash_dumps.py --bottle-dir "$BOTTLE_DIR"` 清掉大转储，避免占满磁盘。
+
+## 回滚
+
+所有脚本都会先备份到 `~/.wecom-fix/backup/`：
+
+- 字体：`~/.wecom-fix/backup/tahoma/`
+- 注册表：`~/.wecom-fix/backup/regs/`
+- 瓶子配置：`~/.wecom-fix/backup/bottle/`
+- `libcef.dll`：同目录下 `libcef.dll.wecom-cef-backup-<sha前16位>`，直接 `cp` 回去覆盖即可
+
+删除整个瓶子即可完全清除本方案在企业微信侧的影响。
+
+## 排障记录
+
+如果需要复现本次定位，可临时在 `bottle.yml` 的 `Environment_Variables` 加 `WINEDEBUG: "+dwrite,+seh"` 抓日志（注意日志可达数百 MB、数分钟内可写 4.5M 行，记完及时关闭并删除）。详细分析过程见 [docs/root-cause.md](docs/root-cause.md)。
+
+## 想让 AI 帮你装？
+
+把 [AI_PROMPT.md](AI_PROMPT.md) 整篇复制给支持执行命令的 AI Agent 即可（它会先检查环境、按本仓库脚本操作、并给出验证与回滚结果）。
+
+## 许可与声明
+
+- 本仓库脚本与文档采用 [MIT License](LICENSE)。
+- 不包含、不分发任何腾讯/微软/其他第三方二进制或字体文件；`fix_tahoma_font.py` 只在你本机用系统自带 DejaVu 字体生成一个本地兼容字体，或复制你自己合法拥有的字体。
+- 仅修改本地兼容性（CEF 断言补丁 + 字体注册），**不修改网络协议、不注入凭据、不绕过登录或任何服务端逻辑**。
+- 参考与致谢（仅思路/背景，无代码拷贝关系）：[WeComWine](https://github.com/loveyu/WeComWine) 的 `libcef` 补丁思路、Wine 的 DWrite 实现、Chromium Blink 字体回退代码、DejaVu 字体。

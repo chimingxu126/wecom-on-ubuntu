@@ -1,0 +1,16 @@
+# Never commit binaries, fonts, dumps, logs or personal bottle data
+*.dmp
+*.dll
+*.exe
+*.ttf
+*.ttc
+*.otf
+*.fon
+*.reg
+*.log
+*.bak
+keep-dumps/
+bottle-backup*/
+font-backup*/
+__pycache__/
+*.pyc
