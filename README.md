@@ -1,12 +1,12 @@
 # 在 Ubuntu 上使用企业微信（WeCom）—— Flatpak Bottles + Soda 11 完整方案
 
-> 一份从零开始、在 Ubuntu 桌面**日常可用**企业微信的开源方案。企业微信官方没有 Linux 客户端，本方案用**腾讯官方 Windows 安装包 + Flatpak Bottles（Soda 11 / Wine 11）**运行，并用一组本地兼容脚本解决 Wine 下的字体回退栈溢出与 CEF 断言问题。**不依赖虚拟机，不修改任何网络协议或登录逻辑。**
+> 一份从零开始、在 Ubuntu 桌面**日常可用**企业微信的开源方案。企业微信官方没有 Linux 客户端，本方案用**腾讯官方 Windows 安装包 + Flatpak Bottles（Soda 11 / Wine 11）**运行，并用一组本地兼容性配置解决 Wine 下的字体回退栈溢出与 CEF 运行环境问题。**不依赖虚拟机，不修改任何网络协议或登录逻辑。**
 
-> 非官方、非腾讯/CodeWeavers 项目。本仓库**不包含也不分发**企业微信安装包、`libcef.dll`、任何字体文件、崩溃转储或日志；仅提供脚本与文档，供个人在 Linux 上做本地兼容性部署。企业微信、Windows 字体等请自行从官方渠道获取并遵守其许可。
+> 非官方、非腾讯/CodeWeavers 项目。本仓库**不包含也不分发**企业微信安装包、`libcef.dll`、任何字体文件、崩溃转储或日志；仅提供脚本与文档，供个人在自有 Linux 设备上做本地运行环境配置。企业微信、Windows 字体等请自行从官方渠道获取并遵守其许可。
 
 ## 方案一句话
 
-**下载腾讯官方 Windows 版企业微信安装包 → 在 Flatpak Bottles 里建一个 Soda 11（Wine 11）win64 瓶子并安装 → 运行本仓库的一键脚本补齐字体、绕过 CEF 断言、设置启动参数 → 从 Bottles GUI 启动即可正常登录使用。**
+**下载腾讯官方 Windows 版企业微信安装包 → 在 Flatpak Bottles 里建一个 Soda 11（Wine 11）win64 瓶子并安装 → 运行本仓库的一键脚本补齐字体、处理 CEF 兼容问题、设置启动参数 → 从 Bottles GUI 启动即可正常登录使用。**
 
 完整流程只有四步：
 
@@ -14,10 +14,10 @@
 | --- | --- | --- |
 | 1 | 安装 Flatpak Bottles 与 Soda 11 runner | `flatpak install ...`（见下文） |
 | 2 | 新建瓶子，用官方安装包装企业微信 | `bottles-cli new` + GUI 安装 |
-| 3 | 一键应用本地兼容处理（全部先备份） | `scripts/apply_all.sh` |
+| 3 | 一键应用本地兼容配置（全部先备份） | `scripts/apply_all.sh` |
 | 4 | 从 Bottles GUI 启动并验证 | 手动点 `WXWork` |
 
-本仓库的重点不只是那几个补丁脚本，而是**这套能在 Ubuntu 上稳定跑企业微信的完整、可复现、可回滚的流程**；脚本只是把踩过的坑固化下来，方便别人一键复现。
+本仓库的重点不只是那几个兼容性脚本，而是**这套能在 Ubuntu 上稳定跑企业微信的完整、可复现、可回滚的流程**；脚本只是把踩过的坑固化下来，方便别人一键复现。
 
 ## 实测环境
 
@@ -31,19 +31,19 @@
 | 企业微信 | `5.0.16.6016`（Windows x64 安装包） |
 | 瓶子 | win64，`application`，`Windows: win10` |
 
-其他 Ubuntu/Debian 版本、企业微信版本或 Wine runner 可能适用，但需要重新核对 `libcef.dll` 补丁匹配与字体注册行为。
+其他 Ubuntu/Debian 版本、企业微信版本或 Wine runner 可能适用，但需要重新核对 `libcef.dll` 兼容性处理是否匹配与字体注册行为。
 
 ## 常见问题（本方案解决什么）
 
 1. 启动后约 20–30 秒（WebContents 创建、首个页面渲染文字时），`WXWorkWeb` 崩溃退出，Bugly 在瓶子里每 7–9 秒生成一个约 230 MB 的 `.dmp`，快速涨满磁盘（详见 [docs/root-cause.md](docs/root-cause.md)）。
 2. 崩溃异常码始终为 `0xc00000fd`（`STATUS_STACK_OVERFLOW`）；命中指令会随环境变化（`libcef.dll+0x3d14d` / `ntdll.dll+0x37610` / `ucrtbase.dll+0x8a0cb`），但都是同一个 8 MB 栈被递归耗尽。
-3. 另外还有一个 CEF 107 在 Wine 下的 `VirtualProtect` 断言崩溃（`INT3`），会导致页面白屏/循环崩溃，需要单独打 `libcef.dll` 的 6 字节 NOP 补丁。
+3. 另外还有一个 CEF 107 在 Wine 下的 `VirtualProtect` 运行环境差异（`INT3`），会导致页面白屏/循环崩溃，需要单独对 `libcef.dll` 做 6 字节兼容性处理。
 
 ## 根因摘要（为什么需要这些兼容处理）
 
 有两个独立问题叠加：
 
-1. **CEF 断言**：CEF 107 要求 `VirtualProtect` 返回旧保护属性为 `PAGE_READWRITE(4)`，Wine 对映像映射返回 `PAGE_WRITECOPY(2)`，触发断言。把对应条件跳转（6 字节）替换为 NOP，保留失败分支即可。
+1. **CEF 运行环境差异**：CEF 107 要求 `VirtualProtect` 返回旧保护属性为 `PAGE_READWRITE(4)`，Wine 对映像映射返回 `PAGE_WRITECOPY(2)`，触发断言。把对应条件跳转（6 字节）改为空操作以跳过该断言，保留失败分支即可。
 2. **DWrite 回退死循环（栈溢出主因）**：
    - Wine 11 的 DirectWrite 系统字体集合**只读** `HKLM\Software\Microsoft\Windows NT\CurrentVersion\Fonts`（`system.reg`）的条目；其中 `Tahoma (TrueType)` 使用**相对文件名** `tahoma.ttf`，DWrite 会在**瓶子的** `drive_c/windows/Fonts/` 里找它。
    - Bottles 新瓶子默认只装了 Arial / Times / Courier，瓶子 Fonts 目录里没有 `tahoma.ttf` / `tahomabd.ttf`；于是 DWrite 的字体集合里根本没有 Tahoma 族。
@@ -89,13 +89,13 @@ sudo apt install -y fonts-noto-core || true
 > 如果 DejaVu 不在 `/usr/share/fonts/truetype/dejavu/`，请改传 `--tahoma-source`；如你合法拥有 Windows 字体，推荐直接复制你本机 Windows 的 `tahoma.ttf` / `tahomabd.ttf`：
 > `python3 scripts/fix_tahoma_font.py --tahoma-source /path/to/tahoma.ttf --tahoma-bold-source /path/to/tahomabd.ttf`
 
-### 3. 应用修复（可在克隆仓库目录运行）
+### 3. 应用兼容配置（可在克隆仓库目录运行）
 
 ```bash
-git clone https://github.com/chimingxu126/wecom-bottles-soda-fix.git
-cd wecom-bottles-soda-fix
+git clone https://github.com/chimingxu126/wecom-on-ubuntu.git
+cd wecom-on-ubuntu
 
-# 一键跑完 4 步（字体替换、libcef 补丁、字体注册、启动参数）
+# 一键跑完 4 步（字体替换、libcef 兼容处理、字体注册、启动参数）
 BOTTLE_DIR="$HOME/.var/app/com.usebottles.bottles/data/bottles/bottles/企业微信" \
   scripts/apply_all.sh
 ```
@@ -108,7 +108,7 @@ export BOTTLE_DIR="$HOME/.var/app/com.usebottles.bottles/data/bottles/bottles/�
 # 3.1 用本地生成的 Tahoma 族替换缺失字体（默认用 DejaVu Sans 改名生成）
 python3 scripts/fix_tahoma_font.py --bottle-dir "$BOTTLE_DIR"
 
-# 3.2 给 libcef.dll 打补丁（必须恰好匹配一次，否则拒绝修改）
+# 3.2 对 libcef.dll 做兼容处理（必须恰好匹配一次，否则拒绝修改）
 scripts/patch_wecom_cef.sh
 
 # 3.3 复制系统 Noto CJK 字体进瓶子并写入 Wine DWrite 字体注册表
@@ -157,6 +157,8 @@ python3 scripts/configure_launch_args.py --bottle-dir "$BOTTLE_DIR"
 ## 许可与声明
 
 - 本仓库脚本与文档采用 [MIT License](LICENSE)。
-- 不包含、不分发任何腾讯/微软/其他第三方二进制或字体文件；`fix_tahoma_font.py` 只在你本机用系统自带 DejaVu 字体生成一个本地兼容字体，或复制你自己合法拥有的字体。
-- 仅修改本地兼容性（CEF 断言补丁 + 字体注册），**不修改网络协议、不注入凭据、不绕过登录或任何服务端逻辑**。
-- 参考与致谢（仅思路/背景，无代码拷贝关系）：[WeComWine](https://github.com/loveyu/WeComWine) 的 `libcef` 补丁思路、Wine 的 DWrite 实现、Chromium Blink 字体回退代码、DejaVu 字体。
+- **定位**：这是帮助个人在自有 Ubuntu 设备上运行企业微信的**环境搭建与兼容性配置方案**。不修改企业微信的账号体系、授权、通信协议或任何服务端逻辑，不提供任何破解、绕过授权或规避付费的功能。
+- 不包含、不分发任何腾讯、微软或其他第三方二进制与字体文件；`fix_tahoma_font.py` 只在你本机用系统自带的 DejaVu 字体生成一个本地兼容字体，或复制你自己合法拥有的字体。
+- 仅做本地兼容性配置（CEF 运行环境处理 + 字体注册），**不修改网络协议、不注入凭据、不绕过登录或任何服务端逻辑**。
+- 所有商标与著作权归各自权利人所有；本项目与腾讯、CodeWeavers、Wine 等项目无任何隶属、授权或背书关系。企业微信、Windows 字体等请自行从官方渠道获取并遵守其许可。
+- 参考与致谢（仅思路/背景，无代码拷贝关系）：[WeComWine](https://github.com/loveyu/WeComWine) 的相关思路、Wine 的 DWrite 实现、Chromium Blink 字体回退代码、DejaVu 字体。

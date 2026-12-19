@@ -87,7 +87,7 @@ Wine 会把它们解析到瓶子的 `C:\windows\Fonts`，即 `drive_c/windows/Fo
 
 - **关键一步**：把可用的 `tahoma.ttf` / `tahomabd.ttf` 写进瓶子 `drive_c/windows/Fonts/`，让 DWrite 字体集合能加载 Tahoma 族；同时可选替换 runner 的 `share/wine/fonts/tahoma*.ttf` 让 GDI 侧也一致。
 - 我们用系统自带 DejaVu Sans / DejaVu Sans Bold（`fonts-dejavu-core`）本地改内部 name 表族名为 `Tahoma` 生成这两个文件（脚本 `fix_tahoma_font.py`，不随仓库分发字体文件）；也支持传入你合法拥有的 Windows 原生 `tahoma.ttf`/`tahomabd.ttf`。
-- 配合把 Noto CJK 等字体复制进瓶子 Fonts 并通过 `register_fonts.py` 注册到 `system.reg`，再给 `WXWork.exe` 加 `--disable-gpu --disable-gpu-sandbox --no-sandbox`、对 `libcef.dll` 打 6 字节 NOP 补丁（绕过 CEF 的 `VirtualProtect` 断言）。
+- 配合把 Noto CJK 等字体复制进瓶子 Fonts 并通过 `register_fonts.py` 注册到 `system.reg`，再给 `WXWork.exe` 加 `--disable-gpu --disable-gpu-sandbox --no-sandbox`、对 `libcef.dll` 做 6 字节兼容性处理（跳过 CEF 的 `VirtualProtect` 断言）。
 - 结果：修复后同一台机器从 Bottles GUI 启动，`WXWork.exe`、`WXWorkWeb.exe`（MainThread / CrRendererMain / CrGpuMain / Utility）、`WeMail.exe`、`WXDrive.exe` 等全部稳定存活 10 分钟以上，无新 `.dmp` 生成，登录界面正常。
 
 ## 5. 已排除/无效的尝试
@@ -99,6 +99,6 @@ Wine 会把它们解析到瓶子的 `C:\windows\Fonts`，即 `drive_c/windows/Fo
 
 ## 6. 适用边界
 
-- `libcef.dll` NOP 补丁按字节模式唯一匹配，**仅对已验证的 5.0.16.6016 版本有保证**；企业微信升级后需重新核对。
+- `libcef.dll` 兼容处理按字节模式唯一匹配，**仅对已验证的 5.0.16.6016 版本有保证**；企业微信升级后需重新核对。
 - 本修复依赖 Wine 11 DWrite 从注册表构建字体集合的实现；其他 Wine 版本/runners 行为可能不同。
 - DejaVu 改名的 Tahoma 覆盖绝大多数 Latin/西里尔/组合字符；若界面出现 DejaVu 也缺失的字形，理论上仍可能触发其它回退问题，此时用真正的 Windows 字体或补全 Noto 字体会更稳。
