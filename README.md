@@ -1,8 +1,27 @@
-# 企业微信 Linux 修复：Flatpak Bottles + Soda 11（Wine 11 / CEF 栈溢出）
+# 在 Ubuntu 上使用企业微信（WeCom）—— Flatpak Bottles + Soda 11 完整方案
 
-> 非官方、非腾讯/CodeWeavers 项目。本仓库**不包含也不分发**企业微信安装包、`libcef.dll`、任何字体文件、崩溃转储或日志；仅提供脚本与踩坑记录，供个人在 Linux 上做本地兼容性修复。企业微信、Windows 字体等请自行从官方渠道获取并遵守其许可。
+> 一份从零开始、在 Ubuntu 桌面**日常可用**企业微信的开源方案。企业微信官方没有 Linux 客户端，本方案用**腾讯官方 Windows 安装包 + Flatpak Bottles（Soda 11 / Wine 11）**运行，并用一组本地兼容脚本解决 Wine 下的字体回退栈溢出与 CEF 断言问题。**不依赖虚拟机，不修改任何网络协议或登录逻辑。**
 
-已在以下组合实测通过（`WXWorkWeb` 首次渲染不再栈溢出，主窗口/各子进程稳定运行）：
+> 非官方、非腾讯/CodeWeavers 项目。本仓库**不包含也不分发**企业微信安装包、`libcef.dll`、任何字体文件、崩溃转储或日志；仅提供脚本与文档，供个人在 Linux 上做本地兼容性部署。企业微信、Windows 字体等请自行从官方渠道获取并遵守其许可。
+
+## 方案一句话
+
+**下载腾讯官方 Windows 版企业微信安装包 → 在 Flatpak Bottles 里建一个 Soda 11（Wine 11）win64 瓶子并安装 → 运行本仓库的一键脚本补齐字体、绕过 CEF 断言、设置启动参数 → 从 Bottles GUI 启动即可正常登录使用。**
+
+完整流程只有四步：
+
+| 步骤 | 做什么 | 对应命令 / 脚本 |
+| --- | --- | --- |
+| 1 | 安装 Flatpak Bottles 与 Soda 11 runner | `flatpak install ...`（见下文） |
+| 2 | 新建瓶子，用官方安装包装企业微信 | `bottles-cli new` + GUI 安装 |
+| 3 | 一键应用本地兼容处理（全部先备份） | `scripts/apply_all.sh` |
+| 4 | 从 Bottles GUI 启动并验证 | 手动点 `WXWork` |
+
+本仓库的重点不只是那几个补丁脚本，而是**这套能在 Ubuntu 上稳定跑企业微信的完整、可复现、可回滚的流程**；脚本只是把踩过的坑固化下来，方便别人一键复现。
+
+## 实测环境
+
+已在以下组合实测通过（`WXWorkWeb` 首次渲染不再栈溢出，主窗口与各子进程稳定运行）：
 
 | 项目 | 已验证版本 |
 | --- | --- |
@@ -12,15 +31,15 @@
 | 企业微信 | `5.0.16.6016`（Windows x64 安装包） |
 | 瓶子 | win64，`application`，`Windows: win10` |
 
-其他企业微信版本或 Wine runner 可能适用，但需要重新核对 `libcef.dll` 补丁匹配与字体注册行为。
+其他 Ubuntu/Debian 版本、企业微信版本或 Wine runner 可能适用，但需要重新核对 `libcef.dll` 补丁匹配与字体注册行为。
 
-## 现象
+## 常见问题（本方案解决什么）
 
 1. 启动后约 20–30 秒（WebContents 创建、首个页面渲染文字时），`WXWorkWeb` 崩溃退出，Bugly 在瓶子里每 7–9 秒生成一个约 230 MB 的 `.dmp`，快速涨满磁盘（详见 [docs/root-cause.md](docs/root-cause.md)）。
 2. 崩溃异常码始终为 `0xc00000fd`（`STATUS_STACK_OVERFLOW`）；命中指令会随环境变化（`libcef.dll+0x3d14d` / `ntdll.dll+0x37610` / `ucrtbase.dll+0x8a0cb`），但都是同一个 8 MB 栈被递归耗尽。
 3. 另外还有一个 CEF 107 在 Wine 下的 `VirtualProtect` 断言崩溃（`INT3`），会导致页面白屏/循环崩溃，需要单独打 `libcef.dll` 的 6 字节 NOP 补丁。
 
-## 根因摘要
+## 根因摘要（为什么需要这些兼容处理）
 
 有两个独立问题叠加：
 
@@ -31,7 +50,7 @@
    - 页面渲染到某个字符时，Chromium 回退先带 `base=Tahoma`、再带 `base=sans` 调 `IDWriteFontFallback::MapCharacters`；Wine 的回退表又把字符映射回 `Tahoma`，但创建 Tahoma 字体失败返回空字体。Chromium 反复重试，每一层递归吃掉 `0x530` 字节栈，6302 层后耗尽 `WXWorkWeb.exe` 的 8 MB 栈保留，触发 `STATUS_STACK_OVERFLOW`。
    - 我们在 `WINEDEBUG=+dwrite,+seh` 日志里直接看到了 6302 次完全相同的 `MapCharacters(Tahoma) -> MapCharacters(sans)` 循环。
 
-## 修复步骤
+## 完整安装步骤
 
 ### 0. 前置：安装 Flatpak Bottles 与 Soda 11 runner
 
@@ -113,7 +132,7 @@ python3 scripts/configure_launch_args.py --bottle-dir "$BOTTLE_DIR"
 重新打开 Bottles → 进入 `企业微信` 瓶子 → 点击 `WXWork` 启动。
 
 - 验证：约 20–30 秒后应出现登录窗口；`ps` 中可以看到 `WXWork.exe`、`WXWorkWeb.exe` 的 `MainThread`/`CrRendererMain`/`CrGpuMain` 等进程持续存活；`Bugly/reports/` 没有新增 `.dmp`。
-- 资源参考：稳定后整个 Bottles scope 约 **2.5–3.0 GB 内存**（含 Wine、CEF、WeMail、Flutter 插件等），空闲时约半个 CPU 核；瓶子本身约 4.7 GB。
+- 资源参考：稳定后整个 Bottles scope 约 **2.5–3.0 GB 内存**（含 Wine、CEF、WeMail、Flutter 插件等），空闲时约半个 CPU 核；瓶子本身约 4.7 GB。内存偏紧的机器建议用完彻底退出企业微信，不要只关窗口。
 - 若崩溃循环：先运行 `python3 scripts/clean_crash_dumps.py --bottle-dir "$BOTTLE_DIR"` 清掉大转储，避免占满磁盘。
 
 ## 回滚

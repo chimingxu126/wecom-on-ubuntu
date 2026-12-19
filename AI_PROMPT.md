@@ -1,9 +1,11 @@
-# 直接复制给 AI：在 Linux 上安装并修复企业微信（Bottles + Soda 11）
+# 一键提示词：在 Ubuntu 上安装企业微信（WeCom）完整方案
 
-> 把下面整段内容发给支持执行命令/操作桌面的 AI Agent 即可。它应当先读仓库里的 README 与脚本，不要凭空改系统文件；所有修改前必须备份并给出回滚方法。
+> 把下面整段内容发给支持执行命令/操作桌面的 AI Agent，它就能从零把企业微信装到你的 Ubuntu 上并调通——**这不是一个补丁脚本，而是一整套"在 Ubuntu 上日常使用企业微信"的安装方案**：装 Bottles 与 Wine runner → 建 Windows 瓶子 → 用腾讯官方安装包装企业微信 → 处理字体与 CEF 兼容问题 → 启动验证并交付回滚方法。
+>
+> 它应当先读仓库里的 README 与脚本，不要凭空改系统文件；所有修改前必须备份并给出回滚方法。
 
 ```text
-你是一名精通 Linux 桌面、Flatpak 与 Wine 的排障工程师。请在当前 Ubuntu/Debian Linux 机器上，用 Flatpak Bottles + Soda 11.0 runner 安装腾讯企业微信，并让它能正常显示登录窗口、不崩溃。
+你是一名精通 Linux 桌面、Flatpak 与 Wine 的部署工程师。请在当前 Ubuntu/Debian Linux 机器上，用 Flatpak Bottles + Soda 11.0 runner 完成"在 Ubuntu 上使用企业微信"的完整部署：从零安装企业微信、让它正常显示登录窗口、稳定收发消息、不再崩溃，并在最后交付一份可回滚的说明。
 
 【第一步：获取修复仓库与上下文】
 1. 把 https://github.com/chimingxu126/wecom-bottles-soda-fix 克隆到当前工作目录（例如 ~/wecom-bottles-soda-fix），完整阅读 README.md、docs/root-cause.md 以及 scripts/ 下所有脚本后再动手。
@@ -57,6 +59,7 @@
 
 ## 备注（给使用提示词的人）
 
-- 这个提示词本身不包含任何企业微信文件或微软字体；安装包由你从官方渠道获取。
+- 这套提示词的目标是"在你的 Ubuntu 上把企业微信装好、能用"，而不只是打补丁；AI 会按仓库文档的完整流程推进，并在每步给出验证与回滚。
+- 提示词本身不包含任何企业微信文件或微软字体；安装包由你从官方渠道获取，AI 也会先征求你的同意。
 - 如果只想快速修复已经装好的瓶子，可直接运行仓库里的 `scripts/apply_all.sh`，不必让 AI 重装。
-- 已知限制与回滚方式见仓库 `README.md`。
+- 已知限制与回滚方式见仓库 `README.md`；完整技术原因见 `docs/root-cause.md`。
