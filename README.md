@@ -132,8 +132,25 @@ python3 scripts/configure_launch_args.py --bottle-dir "$BOTTLE_DIR"
 重新打开 Bottles → 进入 `企业微信` 瓶子 → 点击 `WXWork` 启动。
 
 - 验证：约 20–30 秒后应出现登录窗口；`ps` 中可以看到 `WXWork.exe`、`WXWorkWeb.exe` 的 `MainThread`/`CrRendererMain`/`CrGpuMain` 等进程持续存活；`Bugly/reports/` 没有新增 `.dmp`。
-- 资源参考：稳定后整个 Bottles scope 约 **2.5–3.0 GB 内存**（含 Wine、CEF、WeMail、Flutter 插件等），空闲时约半个 CPU 核；瓶子本身约 4.7 GB。内存偏紧的机器建议用完彻底退出企业微信，不要只关窗口。
+- 资源参考：稳定后整个 Bottles scope 约 **3.0–3.7 GB 内存**（含 Wine、CEF、WeMail、Flutter 插件等）；8 GB 机器建议按 [docs/runtime-stability.md](docs/runtime-stability.md) 扩 Swap 并禁用自动更新，否则可能被 `systemd-oomd` 杀掉。
 - 若崩溃循环：先运行 `python3 scripts/clean_crash_dumps.py --bottle-dir "$BOTTLE_DIR"` 清掉大转储，避免占满磁盘。
+
+## 运行期稳定性（强烈建议阅读）
+
+能启动之后，还有一组**运行期**问题在内存偏小的机器上更致命——我们的实测结论是：
+
+1. **必须禁用企业微信自动更新**：Wine 下更新器无法干净退出旧进程，会导致 5.0.16 与 5.0.76 两套 CEF 进程树并存、内存翻倍，最终被 `systemd-oomd` 一次杀掉 36+ 个进程。禁用脚本（可回滚）：
+   ```bash
+   python3 scripts/disable_auto_update.py --dry-run
+   python3 scripts/disable_auto_update.py
+   # 恢复：python3 scripts/disable_auto_update.py --restore
+   ```
+2. **不要启用 GPU 加速**：Flatpak 沙箱拿不到 `/dev/dri`，去掉 `--disable-gpu` 会导致 GPU 进程反复崩溃、内存泄漏。保留默认软件渲染参数。
+3. **Wayland 截图黑屏**用桌面自带截图（GNOME `Print`），别用企业微信内置截图。
+4. **8 GB 机器**建议把 Swap 扩到 8–10 GB 并设 `swappiness=20`。
+5. 崩溃转储目录 `Log/caton_dump3/` 会写盘形成恶性循环，用 `clean_crash_dumps.py` 清理。
+
+完整分析、命令与功能影响见 [docs/runtime-stability.md](docs/runtime-stability.md)。
 
 ## 回滚
 
